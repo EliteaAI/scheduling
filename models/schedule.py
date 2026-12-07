@@ -4,7 +4,7 @@ from queue import Empty
 
 from pylon.core.tools import log
 
-from sqlalchemy import Integer, Column, String, Boolean, JSON, DateTime
+from sqlalchemy import Integer, Column, String, Boolean, JSON, DateTime, update
 from croniter import croniter
 
 from tools import db, db_tools, rpc_tools
@@ -39,6 +39,13 @@ class Schedule(db_tools.AbstractBaseMixin, rpc_tools.RpcMixin, db.Base):
         except Exception:  # pylint: disable=W0703
             pass
         return None
+
+    def _record_last_run(self) -> None:
+        """Write last_run in its own short transaction; the row may be detached from any session."""
+        self.last_run = datetime.now()
+        with db.with_project_schema_session(None) as session:
+            session.execute(update(Schedule).where(Schedule.id == self.id).values(last_run=self.last_run))
+            session.commit()
 
     def run(self, debug=False):
         if debug:
@@ -100,8 +107,7 @@ class Schedule(db_tools.AbstractBaseMixin, rpc_tools.RpcMixin, db.Base):
                 duration_ms = (time_module.perf_counter() - start) * 1000
                 span.set_attribute('schedule.duration_ms', duration_ms)
                 span.set_status(Status(StatusCode.OK))
-                self.last_run = datetime.now()
-                self.commit()
+                self._record_last_run()
                 return True
             except Empty:
                 duration_ms = (time_module.perf_counter() - start) * 1000
@@ -118,8 +124,7 @@ class Schedule(db_tools.AbstractBaseMixin, rpc_tools.RpcMixin, db.Base):
                 timeout=timeout,
                 **self.rpc_kwargs
             )
-            self.last_run = datetime.now()
-            self.commit()
+            self._record_last_run()
             return True
         except Empty:
             log.critical(f'Schedule func failed to run {self.rpc_func}')
