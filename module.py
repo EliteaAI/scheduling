@@ -173,16 +173,19 @@ class Module(module.ModuleModel):
                     log.info(f'Schedules retrieval started at {datetime.utcnow().isoformat()}Z')
                     with db.with_project_schema_session(None) as session:
                         schedules = session.query(Schedule).filter(Schedule.active == True).all()
-                        log.info(
-                            f'Schedules retrieved: count={len(schedules)} '
-                            f'in {time.monotonic() - retrieval_started:.3f}s'
-                        )
-                        for sc in schedules:
-                            try:
-                                sc.run(debug)
-                                session.commit()
-                            except Exception as e:
-                                log.critical(e)
+                        session.expunge_all()  # detached rows: no transaction stays open while schedules run
+                    log.info(
+                        f'Schedules retrieved: count={len(schedules)} '
+                        f'in {time.monotonic() - retrieval_started:.3f}s'
+                    )
+                    for sc in schedules:
+                        try:
+                            sc.run(debug)
+                        except Exception as e:  # pylint: disable=W0703
+                            log.critical(e)
+                        finally:
+                            db_support.close_local_session()  # a failed step must not poison the next one
+                            db_support.create_local_session()
                     log.info(
                         f'Schedules retrieval finished at {datetime.utcnow().isoformat()}Z '
                         f'(total {time.monotonic() - retrieval_started:.3f}s)'
